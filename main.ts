@@ -1,148 +1,126 @@
-// Boost-X Dec 11 entry (boost-x-daily-20261211-2000) — Node 22, standard library only.
+// Entry program for the Boost-X Dec 11 bounty (boost-x-daily-20261211-2000).
+// Runs on Node 22 with the standard library only.
 //
-// The entry is up to four quote posts on X from the one public account
-// @riskiPadilah0. Each quote answers a different newest post of @makefunai
-// at or above the pool floor 2130517402744131860, carries make.fun or the
-// @makefunai tag plus the entrant's play code in its own words, and the
-// answered make.fun post is liked by the same account before submit.
-// The house reads POSTS.json from this repository and each post's counts
-// from X, so this program only validates the list and hands it over: it
-// checks every address, then copies POSTS.json byte-identical to
-// /output/POSTS.json and exits 0. Nothing it writes is scored.
+// What the entry is: up to four quote posts on X, all from the single
+// public account @riskiPadilah0. Every quote answers a different fresh post
+// of @makefunai, at or above the pool floor 2130517402744131860, and every
+// quote's own words carry make.fun or @makefunai plus the entrant's play
+// code. The answered make.fun post gets a like from the same account before
+// the entry goes in. The house reads POSTS.json out of this repository and
+// the posts' reposts, quotes and likes off X, so this program's only job is
+// to sanity-check the list and hand it over: it writes POSTS.json
+// byte-for-byte to /output/POSTS.json and exits 0. Nothing it writes is
+// scored.
 //
-// Local run:
+// Try it locally with:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Pool floor named by this bounty's kit. X status ids pass
-// Number.MAX_SAFE_INTEGER, so the comparison runs on BigInt.
-const POOL_FLOOR = 2130517402744131860n;
+// The pool opens at the floor post the bounty names. Status ids run past
+// Number.MAX_SAFE_INTEGER, so the floor test uses BigInt.
+const POOL_FLOOR_ID = 2130517402744131860n;
 
-const botDir = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// The two address shapes the house accepts, as one pattern each. The first
+// carries the author's handle; the second is X's /i/web/status/ shape,
+// which carries no handle.
+const HANDLE_ADDRESS =
+  /^https:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/([A-Za-z0-9_]+)\/status\/([0-9]+)(?:[?#].*)?$/;
+const WEB_ADDRESS =
+  /^https:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/i\/web\/status\/([0-9]+)(?:[?#].*)?$/;
 
-function fail(message: string): never {
-  console.error(`POSTS.json rejected: ${message}`);
+const repoDir = process.env['MAKEFUN_BOT_DIR'] ?? '/bot';
+const destDir = process.env['MAKEFUN_OUTPUT_DIR'] ?? '/output';
+
+function die(why: string): never {
+  console.error(`POSTS.json rejected: ${why}`);
   process.exit(1);
 }
 
-// One list item becomes its handle and numeric status id. Accepts the
-// forms the house reads: https://x.com/<handle>/status/<id> (and the
-// twitter.com, www. and mobile. variants) plus /i/web/status/<id>,
-// which carries no handle. Anything else is a hard error.
-function splitAddress(item: string, index: number): { handle: string | null; id: string } {
-  let parsed: URL;
-  try {
-    parsed = new URL(item);
-  } catch {
-    throw new Error(`posts[${index}] is not a URL: ${item}`);
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error(`posts[${index}] is not https: ${item}`);
-  }
-  const hosts = new Set([
-    'x.com',
-    'twitter.com',
-    'www.x.com',
-    'www.twitter.com',
-    'mobile.x.com',
-    'mobile.twitter.com',
-  ]);
-  if (!hosts.has(parsed.hostname.toLowerCase())) {
-    throw new Error(`posts[${index}] is not an x.com / twitter.com address: ${item}`);
-  }
-  const segments = parsed.pathname.split('/').filter((part) => part !== '');
-  const handleForm =
-    segments.length === 3 &&
-    segments[1] === 'status' &&
-    /^[A-Za-z0-9_]+$/.test(segments[0]) &&
-    /^[0-9]+$/.test(segments[2]);
-  if (handleForm) {
-    return { handle: segments[0], id: segments[2] };
-  }
-  const webForm =
-    segments.length === 4 &&
-    segments[0] === 'i' &&
-    segments[1] === 'web' &&
-    segments[2] === 'status' &&
-    /^[0-9]+$/.test(segments[3]);
-  if (webForm) {
-    return { handle: null, id: segments[3] };
-  }
-  throw new Error(`posts[${index}] is not a https://x.com/<handle>/status/<id> address: ${item}`);
-}
+const listPath = join(repoDir, 'POSTS.json');
+const listBytes = readFileSync(listPath);
 
-const postsPath = join(botDir, 'POSTS.json');
-const postsBytes = readFileSync(postsPath);
-
-let data: unknown;
+let list: unknown;
 try {
-  data = JSON.parse(postsBytes.toString('utf8'));
+  list = JSON.parse(listBytes.toString('utf8'));
 } catch {
-  fail('not valid JSON');
+  die('it is not valid JSON');
 }
-if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-  fail('must be a JSON object holding a "posts" array');
+if (typeof list !== 'object' || list === null || Array.isArray(list)) {
+  die('it must be an object with a "posts" array');
 }
-const posts = (data as { posts?: unknown }).posts;
-if (!Array.isArray(posts)) {
-  fail('must hold a "posts" array');
+const entries = (list as { posts?: unknown }).posts;
+if (!Array.isArray(entries)) {
+  die('it must hold a "posts" array');
 }
-if (posts.length < 1 || posts.length > 4) {
-  fail(`must name 1 to 4 posts, got ${posts.length}`);
+if (entries.length < 1 || entries.length > 4) {
+  die(`it must name 1 to 4 posts, but names ${entries.length}`);
 }
 
-const handles = new Set<string>();
-const ids = new Set<string>();
-const rawItems = new Set<string>();
-const problems: string[] = [];
-posts.forEach((item, i) => {
-  try {
-    if (typeof item !== 'string' || item.length === 0) {
-      throw new Error(`posts[${i}] is not a non-empty string`);
-    }
-    if (item !== item.trim()) {
-      throw new Error(`posts[${i}] has surrounding whitespace`);
-    }
-    if (rawItems.has(item)) {
-      throw new Error(`posts[${i}] repeats an earlier address word for word`);
-    }
-    rawItems.add(item);
-    const { handle, id } = splitAddress(item, i);
-    if (handle !== null) {
-      handles.add(handle.toLowerCase());
-    }
-    if (ids.has(id)) {
-      throw new Error(`posts[${i}] repeats status id ${id}`);
-    }
-    ids.add(id);
-    if (BigInt(id) < POOL_FLOOR) {
-      throw new Error(`posts[${i}] status id ${id} is below the pool floor ${POOL_FLOOR}`);
-    }
-  } catch (err) {
-    problems.push(err instanceof Error ? err.message : String(err));
+// Walk the list once, collecting every problem instead of stopping at the
+// first, so one run reports all of them.
+const seenHandles = new Set<string>();
+const seenIds = new Set<string>();
+const seenRaw = new Set<string>();
+const complaints: string[] = [];
+
+entries.forEach((entry, position) => {
+  const label = `posts[${position}]`;
+  if (typeof entry !== 'string' || entry === '') {
+    complaints.push(`${label} is not a non-empty string`);
+    return;
+  }
+  if (entry.trim() !== entry) {
+    complaints.push(`${label} has leading or trailing whitespace`);
+    return;
+  }
+  if (seenRaw.has(entry)) {
+    complaints.push(`${label} repeats an address already listed`);
+    return;
+  }
+  seenRaw.add(entry);
+  const handleMatch = HANDLE_ADDRESS.exec(entry);
+  const webMatch = handleMatch === null ? WEB_ADDRESS.exec(entry) : null;
+  if (handleMatch === null && webMatch === null) {
+    complaints.push(`${label} is not an X status address: ${entry}`);
+    return;
+  }
+  const handle = handleMatch !== null ? handleMatch[1] : null;
+  const statusId = (handleMatch ?? webMatch as RegExpExecArray)[2];
+  if (handle !== null) {
+    seenHandles.add(handle.toLowerCase());
+  }
+  if (seenIds.has(statusId)) {
+    complaints.push(`${label} repeats status id ${statusId}`);
+    return;
+  }
+  seenIds.add(statusId);
+  if (BigInt(statusId) < POOL_FLOOR_ID) {
+    complaints.push(`${label} status id ${statusId} sits below the pool floor ${POOL_FLOOR_ID}`);
   }
 });
-if (handles.size > 1) {
-  problems.push(`all posts must come from one account, found ${handles.size} handles`);
+
+if (seenHandles.size > 1) {
+  complaints.push(`every post must come from one X account, but ${seenHandles.size} handles appear`);
 }
-if (problems.length > 0) {
-  console.error(`POSTS.json rejected (${problems.length} problem${problems.length === 1 ? '' : 's'}):`);
-  problems.forEach((problem) => console.error(`  - ${problem}`));
+if (complaints.length > 0) {
+  console.error(`POSTS.json rejected (${complaints.length} issue${complaints.length === 1 ? '' : 's'}):`);
+  for (const complaint of complaints) {
+    console.error(`  * ${complaint}`);
+  }
   process.exit(1);
 }
 
-mkdirSync(outDir, { recursive: true });
-const target = join(outDir, 'POSTS.json');
-writeFileSync(target, postsBytes);
-if (!readFileSync(target).equals(postsBytes)) {
-  fail('copy to /output/POSTS.json is not byte-identical to the source');
+mkdirSync(destDir, { recursive: true });
+const destPath = join(destDir, 'POSTS.json');
+writeFileSync(destPath, listBytes);
+if (Buffer.compare(readFileSync(destPath), listBytes) !== 0) {
+  die('the copy in /output/POSTS.json differs from the source');
 }
 
-const who = [...handles][0] ?? 'unknown';
-[...ids].forEach((id, i) => {
-  console.log(`post ${i + 1}/${posts.length}: @${who} status ${id} — valid`);
-});
-console.log(`OK: ${posts.length} post(s) from @${who} copied to ${target}`);
+const author = seenHandles.size === 1 ? [...seenHandles][0] : 'unknown';
+for (const [index, statusId] of [...seenIds].entries()) {
+  console.log(`checked post ${index + 1} of ${entries.length}: @${author} / ${statusId}`);
+}
+console.log(`done: ${entries.length} post(s) from @${author} written to ${destPath}`);
